@@ -1,0 +1,63 @@
+name: Build IPA
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Unzip Source
+        run: |
+          set -e
+          ZIP=$(find . -maxdepth 2 -name "*.zip" -not -path './.git/*' | head -n 1)
+          echo "ZIP: $ZIP"
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: No ZIP file found"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/src"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+          SCRIPT=$(find "$RUNNER_TEMP/src" -name build.sh | head -n 1)
+          if [ -z "$SCRIPT" ]; then
+            echo "ERROR: build.sh not found"
+            exit 1
+          fi
+          DIR=$(dirname "$SCRIPT")
+          echo "SRC_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Project folder: $DIR"
+      - name: Select Xcode
+        run: |
+          set -e
+          LATEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using Xcode: $LATEST"
+          sudo xcode-select -s "$LATEST/Contents/Developer"
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $SDK"
+          if ! python3 -c 'import sys; a=tuple(map(int,sys.argv[1].split("."))); sys.exit(0 if a >= (27,1) else 1)' "$SDK"; then
+            echo "ERROR: iOS SDK 27.1 or newer is required."
+            exit 1
+          fi
+      - name: Build IPA
+        working-directory: ${{ env.SRC_DIR }}
+        run: |
+          set -e
+          chmod +x build.sh
+          bash build.sh
+          if [ ! -f WQFiles.ipa ]; then
+            echo "ERROR: IPA file was not generated"
+            exit 1
+          fi
+          ls -lh WQFiles.ipa
+      - name: Upload IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowiOS-ipa
+          path: ${{ env.SRC_DIR }}/WQFiles.ipa
+          if-no-files-found: error
+          retention-days: 7
